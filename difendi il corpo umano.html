@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <title>Difendi la Torre - Globuli Bianchi vs Batteri</title>
+  <style>
+    body {
+      margin: 0;
+      background: #0b1020;
+      color: #f5f5f5;
+      font-family: Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    #ui {
+      margin-top: 10px;
+      text-align: center;
+    }
+    #gameCanvas {
+      background: radial-gradient(circle at center, #1b2740 0%, #050814 70%);
+      border: 3px solid #4af2c5;
+      margin-top: 10px;
+    }
+    .btn {
+      padding: 6px 10px;
+      margin: 2px;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .neutrofilo { background:#4af2c5; color:#000; }
+    .linfocitaT { background:#f2e34a; color:#000; }
+    .macrofago { background:#f26b4a; color:#000; }
+    .info {
+      font-size: 13px;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <h2>Difendi la Torre – Globuli Bianchi vs Batteri</h2>
+  <div id="ui">
+    <div>
+      Vita Cuore: <span id="hp">100</span> |
+      Energia: <span id="energy">50</span> |
+      Onda: <span id="wave">1</span> |
+      Uccisi: <span id="kills">0</span>
+    </div>
+    <div style="margin-top:6px;">
+      <button class="btn neutrofilo" onclick="selectTowerType('neutrofilo')">
+        Neutrofilo (10)
+      </button>
+      <button class="btn linfocitaT" onclick="selectTowerType('linfocitaT')">
+        Linfocita T (20)
+      </button>
+      <button class="btn macrofago" onclick="selectTowerType('macrofago')">
+        Macrofago (30)
+      </button>
+    </div>
+    <div class="info">
+      Clicca sul percorso per piazzare globuli bianchi. Impedisci ai batteri di raggiungere il cuore al centro!
+    </div>
+  </div>
+
+  <canvas id="gameCanvas" width="800" height="500"></canvas>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    const hpSpan = document.getElementById("hp");
+    const energySpan = document.getElementById("energy");
+    const waveSpan = document.getElementById("wave");
+    const killsSpan = document.getElementById("kills");
+
+    let heartHP = 100;
+    let energy = 50;
+    let wave = 1;
+    let kills = 0;
+
+    let selectedTowerType = "neutrofilo";
+
+    function selectTowerType(type) {
+      selectedTowerType = type;
+    }
+
+    // Percorso dei batteri (una specie di S verso il cuore centrale)
+    const path = [
+      {x: 50, y: 450},
+      {x: 50, y: 250},
+      {x: 250, y: 250},
+      {x: 250, y: 100},
+      {x: 550, y: 100},
+      {x: 550, y: 250},
+      {x: 750, y: 250},
+      {x: 400, y: 250} // cuore al centro
+    ];
+
+    const heartPos = {x: 400, y: 250};
+
+    const towers = [];
+    const enemies = [];
+    let lastSpawnTime = 0;
+    let enemiesToSpawn = 5;
+    let gameOver = false;
+
+    function distance(a, b) {
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    }
+
+    function lerp(a, b, t) {
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    }
+
+    class Enemy {
+      constructor() {
+        this.speed = 40 + wave * 3;
+        this.maxHP = 30 + wave * 5;
+        this.hp = this.maxHP;
+        this.pathIndex = 0;
+        this.t = 0;
+        this.radius = 10;
+      }
+      get pos() {
+        const p1 = path[this.pathIndex];
+        const p2 = path[this.pathIndex + 1];
+        return lerp(p1, p2, this.t);
+      }
+      update(dt) {
+        if (this.pathIndex >= path.length - 1) return;
+        this.t += (this.speed * dt) / distance(path[this.pathIndex], path[this.pathIndex + 1]);
+        if (this.t >= 1) {
+          this.t = 0;
+          this.pathIndex++;
+          if (this.pathIndex >= path.length - 1) {
+            // raggiunge il cuore
+            heartHP -= 10;
+            hpSpan.textContent = heartHP;
+            this.hp = 0;
+            if (heartHP <= 0) {
+              gameOver = true;
+            }
+          }
+        }
+      }
+      draw() {
+        const p = this.pos;
+        // corpo batterio
+        ctx.beginPath();
+        ctx.fillStyle = "#ff4a6a";
+        ctx.arc(p.x, p.y, this.radius, 0, Math.PI * 2);
+        ctx.fill();
+        // "flagelli"
+        ctx.strokeStyle = "#ffb3c4";
+        ctx.beginPath();
+        ctx.moveTo(p.x + this.radius, p.y);
+        ctx.lineTo(p.x + this.radius + 6, p.y + 4);
+        ctx.moveTo(p.x - this.radius, p.y);
+        ctx.lineTo(p.x - this.radius - 6, p.y - 4);
+        ctx.stroke();
+
+        // barra vita
+        const hpPerc = this.hp / this.maxHP;
+        ctx.fillStyle = "#222";
+        ctx.fillRect(p.x - 12, p.y - 18, 24, 4);
+        ctx.fillStyle = "#4af26b";
+        ctx.fillRect(p.x - 12, p.y - 18, 24 * hpPerc, 4);
+      }
+    }
+
+    class Tower {
+      constructor(x, y, type) {
+        this.x = x;
+        this.y = y;
+        this.type = type;
+        this.cooldown = 0;
+        if (type === "neutrofilo") {
+          this.range = 90;
+          this.fireRate = 0.4;
+          this.damage = 10;
+          this.color = "#4af2c5";
+        } else if (type === "linfocitaT") {
+          this.range = 130;
+          this.fireRate = 0.9;
+          this.damage = 25;
+          this.color = "#f2e34a";
+        } else if (type === "macrofago") {
+          this.range = 80;
+          this.fireRate = 1.2;
+          this.damage = 40;
+          this.color = "#f26b4a";
+        }
+      }
+      update(dt) {
+        this.cooldown -= dt;
+        if (this.cooldown <= 0) {
+          // trova nemico nel raggio
+          let target = null;
+          let minDist = Infinity;
+          for (const e of enemies) {
+            if (e.hp > 0) {
+              const d = distance({x:this.x,y:this.y}, e.pos);
+              if (d < this.range && d < minDist) {
+                minDist = d;
+                target = e;
+              }
+            }
+          }
+          if (target) {
+            target.hp -= this.damage;
+            if (this.type === "macrofago") {
+              // rallenta leggermente
+              target.speed *= 0.9;
+            }
+            if (target.hp <= 0) {
+              kills++;
+              killsSpan.textContent = kills;
+              energy += 3;
+              energySpan.textContent = energy;
+            }
+            this.cooldown = this.fireRate;
+          }
+        }
+      }
+      draw() {
+        ctx.beginPath();
+        ctx.fillStyle = this.color;
+        ctx.arc(this.x, this.y, 14, 0, Math.PI * 2);
+        ctx.fill();
+        // bordo
+        ctx.strokeStyle = "#ffffffaa";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // piccolo simbolo interno
+        ctx.fillStyle = "#111";
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // gestione click per piazzare torrette
+    canvas.addEventListener("click", (e) => {
+      if (gameOver) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      let cost = 0;
+      if (selectedTowerType === "neutrofilo") cost = 10;
+      if (selectedTowerType === "linfocitaT") cost = 20;
+      if (selectedTowerType === "macrofago") cost = 30;
+
+      if (energy < cost) return;
+
+      // evita piazzamento troppo vicino al cuore
+      if (distance({x,y}, heartPos) < 60) return;
+
+      towers.push(new Tower(x, y, selectedTowerType));
+      energy -= cost;
+      energySpan.textContent = energy;
+    });
+
+    function spawnWave() {
+      enemiesToSpawn = 4 + wave * 2;
+      lastSpawnTime = 0;
+    }
+
+    function update(dt) {
+      if (gameOver) return;
+
+      // spawn nemici
+      lastSpawnTime += dt;
+      if (enemiesToSpawn > 0 && lastSpawnTime > 0.9) {
+        enemies.push(new Enemy());
+        enemiesToSpawn--;
+        lastSpawnTime = 0;
+      }
+
+      // se non ci sono più nemici e nessuno da spawnare -> nuova onda
+      if (enemiesToSpawn === 0 && enemies.every(e => e.hp <= 0)) {
+        wave++;
+        waveSpan.textContent = wave;
+        energy += 10;
+        energySpan.textContent = energy;
+        spawnWave();
+      }
+
+      for (const e of enemies) {
+        if (e.hp > 0) e.update(dt);
+      }
+      for (const t of towers) {
+        t.update(dt);
+      }
+    }
+
+    function drawPath() {
+      ctx.strokeStyle = "#3bc1ff";
+      ctx.lineWidth = 10;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(path[0].x, path[0].y);
+      for (let i = 1; i < path.length; i++) {
+        ctx.lineTo(path[i].x, path[i].y);
+      }
+      ctx.stroke();
+    }
+
+    function drawHeart() {
+      const x = heartPos.x;
+      const y = heartPos.y;
+      const size = 22;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(1.1, 1.1);
+      ctx.beginPath();
+      ctx.moveTo(0, -size/4);
+      ctx.bezierCurveTo(size/2, -size, size, -size/4, 0, size);
+      ctx.bezierCurveTo(-size, -size/4, -size/2, -size, 0, -size/4);
+      ctx.closePath();
+      const hpPerc = Math.max(0, heartHP) / 100;
+      const col = hpPerc > 0.5 ? "#ff4a6a" : (hpPerc > 0.2 ? "#ffb84a" : "#ff0000");
+      ctx.fillStyle = col;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // sfondo "corpo"
+      ctx.fillStyle = "#050814";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      drawPath();
+      drawHeart();
+
+      for (const t of towers) {
+        t.draw();
+      }
+      for (const e of enemies) {
+        if (e.hp > 0) e.draw();
+      }
+
+      if (gameOver) {
+        ctx.fillStyle = "rgba(0,0,0,0.6)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "32px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("GAME OVER", canvas.width/2, canvas.height/2 - 10);
+        ctx.font = "18px Arial";
+        ctx.fillText("Il cuore è stato sopraffatto dai batteri...", canvas.width/2, canvas.height/2 + 20);
+      }
+    }
+
+    let lastTime = 0;
+    function loop(timestamp) {
+      const dt = (timestamp - lastTime) / 1000;
+      lastTime = timestamp;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    // avvio
+    spawnWave();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
